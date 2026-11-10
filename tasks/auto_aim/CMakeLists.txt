@@ -9,6 +9,7 @@ add_library(auto_aim OBJECT
     solver/solver.cpp
     aimer/aimer.cpp
     target/target.cpp
+    target/outpost_height.cpp
     tracker/tracker.cpp
     voter/voter.cpp
     shooter/shooter.cpp

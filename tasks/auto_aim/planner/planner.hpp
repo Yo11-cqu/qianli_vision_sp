@@ -133,7 +133,7 @@ private:
    * 
    * 选择距离最近的装甲板，计算弹道轨迹，返回补偿后的瞄准角度
    */
-  Eigen::Matrix<double, 2, 1> aim(const Target & target, double bullet_speed);
+  Eigen::Matrix<double, 2, 1> aim(const Target & target, double bullet_speed, int outpost_id = -1);
 
   /**
    * @brief 生成参考轨迹
@@ -144,7 +144,7 @@ private:
    * 
    * 生成未来HORIZON个时间步的参考轨迹，用于MPC跟踪
    */
-  Trajectory get_trajectory(Target & target, double yaw0, double bullet_speed);
+  Trajectory get_trajectory(Target & target, double yaw0, double bullet_speed, int outpost_id = -1);
 
   /**
    * @brief 突变段结构体，记录突变段的起止时间

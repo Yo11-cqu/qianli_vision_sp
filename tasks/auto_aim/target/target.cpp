@@ -1,5 +1,7 @@
 #include "target.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <numeric>
 
 #include "tools/logger/logger.hpp"
@@ -27,12 +29,13 @@ Target::Target(
   armor_type(armor.type),
   jumped(false),
   last_id(0),
-  update_count_(0),
   armor_num_(armor_num),
-  t_(t),
+  switch_count_(0),
+  update_count_(0),
   is_switch_(false),
   is_converged_(false),
-  switch_count_(0)
+  is_outpost_(armor.name == ArmorName::outpost),
+  t_(t)
 {
   auto r = radius;
   priority = armor.priority;
@@ -53,7 +56,7 @@ Target::Target(
 
   // 将 r / dr / dh 的初始协方差锁死为极小值，结合 Q 中这三维过程噪声为 0，
   // 使得 EKF 几乎不会更新这三个状态量（等效于定死）
-  if (P0_dig.size() == 11) {
+  if (!is_outpost_ && P0_dig.size() == 11) {
     P0_dig[8] = 1e-6;
     P0_dig[9] = 1e-6;
     P0_dig[10] = 1e-6;
@@ -71,9 +74,17 @@ Target::Target(
 
   ekf_ = tools::ExtendedKalmanFilter(x0, P0, x_add);  //初始化滤波器（预测量、预测量协方差）
   set_fixed_geometry(fixed_low_armor_distance, fixed_high_armor_distance, fixed_height_diff);
+
+  if (is_outpost_) {
+    outpost_observed_t_ = t;
+    has_outpost_observation_ = true;
+    outpost_initial_z_ = xyz[2];
+    outpost_height_.observe(0, xyz[2], t, armor.confidence);
+  }
 }
 
-Target::Target(double x, double vyaw, double radius, double h) : armor_num_(4)
+Target::Target(double x, double vyaw, double radius, double h)
+: name(ArmorName::three), armor_num_(4), t_(std::chrono::steady_clock::now())
 {
   Eigen::VectorXd x0{{x, 0, 0, 0, 0, 0, 0, vyaw, radius, 0, h}};
   Eigen::VectorXd P0_dig{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
@@ -99,7 +110,7 @@ void Target::set_fixed_geometry(
 
   auto non_zero = [](double v) { return std::abs(v) > 1e-9; };
   fixed_geometry_enabled_ =
-    non_zero(fixed_low_armor_distance_) && non_zero(fixed_high_armor_distance_) &&
+    !is_outpost_ && non_zero(fixed_low_armor_distance_) && non_zero(fixed_high_armor_distance_) &&
     non_zero(fixed_height_diff_);
 
   apply_fixed_geometry();
@@ -121,6 +132,7 @@ void Target::apply_fixed_geometry()
 
 void Target::predict(std::chrono::steady_clock::time_point t)
 {
+  if (is_outpost_) outpost_height_.advance(t);
   auto dt = tools::delta_time(t, t_);
   predict(dt);
   t_ = t;
@@ -149,8 +161,8 @@ void Target::predict(double dt)
   // https://github.com/rlabbe/Kalman-and-Bayesian-Filters-in-Python/blob/master/07-Kalman-Filter-Math.ipynb
   double v1, v2;
   if (name == ArmorName::outpost) {
-    v1 = 10;   // 前哨站加速度方差
-    v2 = 0.1;  // 前哨站角加速度方差
+    v1 = 4;  // 前哨站加速度方差
+    v2 = 4;  // 前哨站角加速度方差
   } else {
     v1 = 100;  // 加速度方差
     v2 = 400;  // 角加速度方差
@@ -175,6 +187,12 @@ void Target::predict(double dt)
   };
   // clang-format on
 
+  if (is_outpost_) {
+    F(4, 5) = 0.0;
+    Q.block<2, 2>(4, 4).setZero();
+    sync_outpost_height();
+  }
+
   // 防止夹角求和出现异常值
   auto f = [&](const Eigen::VectorXd & x) -> Eigen::VectorXd {
     Eigen::VectorXd x_prior = F * x;
@@ -182,19 +200,25 @@ void Target::predict(double dt)
     return x_prior;
   };
 
-  // 前哨站转速特判
-  if (this->convergened() && this->name == ArmorName::outpost && std::abs(this->ekf_.x[7]) > 2)
-    this->ekf_.x[7] = this->ekf_.x[7] > 0 ? 2.51 : -2.51;
+  this->convergened();
 
   ekf_.predict(F, Q, f);
+  if (is_outpost_) sync_outpost_height();
   apply_fixed_geometry();
 }
 
 void Target::update(const Armor & armor)
 {
+  if (
+    is_outpost_ &&
+    (!armor.xyz_in_world.allFinite() || !armor.ypr_in_world.allFinite() ||
+     !armor.ypd_in_world.allFinite()))
+    return;
+
   // 装甲板匹配
   int id = 0;
   auto min_angle_error = 1e10;
+  auto second_angle_error = 1e10;
   const std::vector<Eigen::Vector4d> & xyza_list = armor_xyza_list();
 
   std::vector<std::pair<Eigen::Vector4d, int>> xyza_i_list;
@@ -214,14 +238,15 @@ void Target::update(const Armor & armor)
   // - 当 fixed geometry 可用时，height_diff 是可信先验
   // - 否则当观测到的 z 振幅足够大时，也可以使用观测范围做软约束
   const double z_obs = armor.xyz_in_world[2];
-  update_observed_z_extrema(z_obs);
-  const bool z_class_ok = can_classify_high_low();
+  if (!is_outpost_) update_observed_z_extrema(z_obs);
+  const bool z_class_ok = !is_outpost_ && can_classify_high_low();
   const double height_scale =
     fixed_geometry_enabled() ? std::abs(fixed_height_diff_) : std::max(0.02, observed_z_max_ - observed_z_min_);
   const double z_lambda = z_class_ok ? 0.8 : 0.0;  // 代价权重：让 z 在可判别时主导消歧
 
   // 取距离最近的前 3 个候选；对于双板目标等情况，候选数可能小于 3
   const int candidate_count = std::min<int>(3, xyza_i_list.size());
+  if (candidate_count == 0) return;
   for (int i = 0; i < candidate_count; i++) {
     const auto & xyza = xyza_i_list[i].first;
     int cand_id = xyza_i_list[i].second;
@@ -234,9 +259,26 @@ void Target::update(const Armor & armor)
     const double total_cost = angle_error + z_lambda * z_cost(dz, height_scale);
 
     if (total_cost < min_angle_error) {
+      second_angle_error = min_angle_error;
       id = cand_id;
       min_angle_error = total_cost;
+    } else if (total_cost < second_angle_error) {
+      second_angle_error = total_cost;
     }
+  }
+
+  if (is_outpost_) {
+    if (min_angle_error > 0.9 || second_angle_error - min_angle_error < 0.15) return;
+    if (std::abs(armor.xyz_in_world[2] - outpost_initial_z_) > OUTPOST_MAX_HEIGHT_OFFSET)
+      return;
+    if (std::hypot(armor.xyz_in_world[0], armor.xyz_in_world[1]) < 0.1) return;
+    outpost_height_.observe(id, armor.xyz_in_world[2], t_, armor.confidence);
+
+    if (outpost_has_planar_[id] && t_ <= outpost_planar_t_[id]) return;
+    outpost_has_planar_[id] = true;
+    outpost_planar_t_[id] = t_;
+    outpost_observed_t_ = t_;
+    has_outpost_observation_ = true;
   }
 
   if (id != 0) jumped = true;
@@ -252,8 +294,66 @@ void Target::update(const Armor & armor)
   last_id = id;
   update_count_++;
 
-  update_ypda(armor, id);
+  if (is_outpost_) {
+    update_outpost_planar(armor, id);
+    sync_outpost_height();
+  } else {
+    update_ypda(armor, id);
+  }
   apply_fixed_geometry();
+}
+
+void Target::sync_outpost_height()
+{
+  ekf_.x[5] = 0.0;
+  if (!outpost_height_.initialized(0)) return;
+  ekf_.x[4] = outpost_height_.prior_height(0);
+  ekf_.P.row(4).setZero();
+  ekf_.P.col(4).setZero();
+  ekf_.P(4, 4) = outpost_height_.variance(0);
+}
+
+void Target::update_outpost_planar(const Armor & armor, int id)
+{
+  const double angle = ekf_.x[6] + id * 2 * CV_PI / OUTPOST_ARMOR_NUM;
+  const auto xyz = h_armor_xyz(ekf_.x, id);
+  const double rho = std::hypot(xyz[0], xyz[1]);
+  if (rho < 0.1) return;
+  const double dx_da = ekf_.x[8] * std::sin(angle);
+  const double dy_da = -ekf_.x[8] * std::cos(angle);
+  const double dx_dr = -std::cos(angle);
+  const double dy_dr = -std::sin(angle);
+  // clang-format off
+  Eigen::MatrixXd H_armor_xy{
+    {1, 0, 0, 0, 0, 0, dx_da, 0, dx_dr, 0, 0},
+    {0, 0, 1, 0, 0, 0, dy_da, 0, dy_dr, 0, 0}
+  };
+  // clang-format on
+
+  Eigen::MatrixXd H = Eigen::MatrixXd::Zero(4, 11);
+  H.row(0) = (-xyz[1] * H_armor_xy.row(0) + xyz[0] * H_armor_xy.row(1)) / (rho * rho);
+  H.row(2) = (xyz[0] * H_armor_xy.row(0) + xyz[1] * H_armor_xy.row(1)) / rho;
+  H(3, 6) = 1.0;
+
+  const double observed_rho = armor.xyz_in_world.head<2>().norm();
+  const double observed_bearing = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]);
+  const double facing = tools::limit_rad(armor.ypr_in_world[0] - observed_bearing);
+  Eigen::Vector4d noise(4e-3, 1.0, std::log(std::abs(facing) + 1) + 1,
+                        std::log(observed_rho + 1) / 200 + 9e-2);
+  const auto h = [&](const Eigen::VectorXd & x) -> Eigen::VectorXd {
+    const auto p = h_armor_xyz(x, id);
+    return Eigen::Vector4d(std::atan2(p[1], p[0]), 0.0, p.head<2>().norm(),
+                          tools::limit_rad(x[6] + id * 2 * CV_PI / OUTPOST_ARMOR_NUM));
+  };
+  const auto subtract = [](const Eigen::VectorXd & a, const Eigen::VectorXd & b) {
+    Eigen::VectorXd residual = a - b;
+    residual[0] = tools::limit_rad(residual[0]);
+    residual[3] = tools::limit_rad(residual[3]);
+    return residual;
+  };
+
+  ekf_.update(Eigen::Vector4d(observed_bearing, 0.0, observed_rho, armor.ypr_in_world[0]),
+              H, noise.asDiagonal(), h, subtract);
 }
 
 void Target::update_ypda(const Armor & armor, int id)
@@ -335,6 +435,41 @@ bool Target::convergened()
   return is_converged_;
 }
 
+bool Target::armor_height_known(int id) const
+{
+  if (!is_outpost_) return true;
+  return outpost_height_.known(id) && outpost_height_.sigma(id, t_) <= 0.020;
+}
+
+bool Target::outpost_armor_usable(int id, bool require_facing) const
+{
+  if (!is_outpost_ || !armor_height_known(id)) return false;
+  if (!require_facing) return true;
+  const double angle = tools::limit_rad(
+    ekf_.x[6] + id * 2 * CV_PI / OUTPOST_ARMOR_NUM - std::atan2(ekf_.x[2], ekf_.x[0]));
+  if (std::abs(angle) > 70 / 57.3) return false;
+  if (std::abs(ekf_.x[7]) < 0.3) return true;
+  return ekf_.x[7] > 0 ? angle < 60 / 57.3 : angle > -60 / 57.3;
+}
+
+int Target::outpost_aim_id(bool require_facing) const
+{
+  int selected = -1;
+  double distance = std::numeric_limits<double>::infinity();
+  for (int id = 0; id < OUTPOST_ARMOR_NUM; ++id) {
+    if (!outpost_armor_usable(id, require_facing)) continue;
+    const double d = h_armor_xyz(ekf_.x, id).head<2>().squaredNorm();
+    if (d < distance) { distance = d; selected = id; }
+  }
+  return selected;
+}
+
+bool Target::outpost_observation_fresh(std::chrono::steady_clock::time_point now) const
+{
+  if (!is_outpost_ || !has_outpost_observation_ || now < outpost_observed_t_) return false;
+  return now - outpost_observed_t_ <= OUTPOST_OBSERVATION_MAX_AGE;
+}
+
 // 计算出装甲板中心的坐标（考虑长短轴）
 Eigen::Vector3d Target::h_armor_xyz(const Eigen::VectorXd & x, int id) const
 {
@@ -345,6 +480,8 @@ Eigen::Vector3d Target::h_armor_xyz(const Eigen::VectorXd & x, int id) const
   auto armor_x = x[0] - r * std::cos(angle);
   auto armor_y = x[2] - r * std::sin(angle);
   auto armor_z = (use_l_h) ? x[4] + x[10] : x[4];
+  if (is_outpost_ && outpost_height_.initialized(id))
+    armor_z = outpost_height_.prior_height(id);
 
   return {armor_x, armor_y, armor_z};
 }

@@ -301,6 +301,14 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
   auto & armor = armors.front();
   solver_.solve(armor);
 
+  if (
+    armor.name == ArmorName::outpost &&
+    (!armor.xyz_in_world.allFinite() || !armor.ypr_in_world.allFinite() ||
+     !armor.ypd_in_world.allFinite())) {
+    tools::logger()->warn("[Tracker] reject outpost initialization with non-finite pose");
+    return false;
+  }
+
   // 根据兵种优化初始化参数
   auto is_balance = (armor.type == ArmorType::big) &&
                     (armor.name == ArmorName::three || armor.name == ArmorName::four ||
@@ -314,7 +322,8 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
   }
 
   else if (armor.name == ArmorName::outpost) {
-    Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, 81, 0.4, 100, 1e-4, 0, 0}};
+    Eigen::VectorXd P0_dig{{1, 64, 1, 64, OutpostHeight::MEASUREMENT_VARIANCE, 0,
+                           0.4, 100, 1e-4, 0, 0}};
     target_ = Target(
       armor, t, 0.2765, 3, P0_dig, fixed_low_armor_distance_, fixed_high_armor_distance_,
       fixed_height_diff_);

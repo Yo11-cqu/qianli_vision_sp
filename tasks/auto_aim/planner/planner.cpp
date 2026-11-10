@@ -4,6 +4,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "tools/math_tools/math_tools.hpp"
 #include "tools/trajectory/trajectory.hpp"
@@ -13,6 +14,21 @@ using namespace std::chrono_literals;
 
 namespace auto_aim
 {
+namespace
+{
+std::vector<Eigen::Vector4d> usable_armors(const Target & target, bool require_facing = true)
+{
+  auto armors = target.armor_xyza_list();
+  if (target.name != ArmorName::outpost) return armors;
+
+  std::vector<Eigen::Vector4d> known_armors;
+  for (int i = 0; i < static_cast<int>(armors.size()); ++i) {
+    if (target.outpost_armor_usable(i, require_facing)) known_armors.push_back(armors[i]);
+  }
+  return known_armors;
+}
+}  // namespace
+
 Planner::Planner(const std::string & config_path)
 {
   // 从配置文件加载参数
@@ -63,6 +79,14 @@ Planner::Planner(const std::string & config_path)
 
 Plan Planner::plan(Target target, double bullet_speed)
 {
+  if (
+    target.name == ArmorName::outpost &&
+    !target.outpost_observation_fresh(std::chrono::steady_clock::now()))
+    return {false};
+
+  const auto armors = usable_armors(target, false);
+  if (armors.empty()) return {false};
+
   // 步骤0：校验子弹速度，超出合理范围则使用默认值
   if (bullet_speed < 10 || bullet_speed > 25) {
     bullet_speed = 22;
@@ -72,7 +96,7 @@ Plan Planner::plan(Target target, double bullet_speed)
   // 选择距离最近的装甲板（在xy平面上的距离）
   Eigen::Vector3d xyz;
   auto min_dist = 1e10;
-  for (auto & xyza : target.armor_xyza_list()) {
+  for (const auto & xyza : armors) {
     auto dist = xyza.head<2>().norm();  // xy平面距离
     if (dist < min_dist) {
       min_dist = dist;
@@ -81,29 +105,62 @@ Plan Planner::plan(Target target, double bullet_speed)
   }
   // 计算弹道轨迹，获取子弹飞行时间
   auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+  if (bullet_traj.unsolvable || !std::isfinite(bullet_traj.fly_time)) return {false};
+
   // 预测目标到子弹到达时刻的位置
-  target.predict(bullet_traj.fly_time);
+  int outpost_id = -1;
+  bool outpost_fire_eligible = true;
+  if (target.name == ArmorName::outpost) {
+    const auto launch_target = target;
+    double flight = bullet_traj.fly_time;
+    bool converged = false;
+    for (int iteration = 0; iteration < 10; ++iteration) {
+      target = launch_target;
+      target.predict(flight);
+      outpost_id = target.outpost_aim_id();
+      if (outpost_id < 0) return {false};
+      const auto point = target.armor_xyza_list()[outpost_id];
+      const tools::Trajectory refined(bullet_speed, point.head<2>().norm(), point[2]);
+      if (refined.unsolvable || !std::isfinite(refined.fly_time)) return {false};
+      if (std::abs(refined.fly_time - flight) < 0.001) {
+        converged = true;
+        break;
+      }
+      flight = refined.fly_time;
+    }
+    if (!converged) return {false};
+
+    // 检查同一块板在开火偏移 2 * DT 后仍可射击。
+    auto fire_target = target;
+    fire_target.predict(2 * DT);
+    outpost_fire_eligible = fire_target.outpost_armor_usable(outpost_id);
+  } else {
+    target.predict(bullet_traj.fly_time);
+  }
 
   // 步骤2：生成参考轨迹
   double yaw0;  // 初始yaw角度（用于相对角度计算）
   Trajectory traj;  // 参考轨迹矩阵
   try {
     // 计算初始瞄准点，获取初始yaw角度
-    yaw0 = aim(target, bullet_speed)(0);
+    yaw0 = aim(target, bullet_speed, outpost_id)(0);
     // 生成完整的参考轨迹（HORIZON个时间步）
-    traj = get_trajectory(target, yaw0, bullet_speed);
+    traj = get_trajectory(target, yaw0, bullet_speed, outpost_id);
   } catch (const std::exception & e) {
     // 如果无法求解（如弹道无解），返回失败
     tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
     return {false};
   }
 
-  // 步骤3：根据配置的求解器类型进行规划
+  // 步骤3：根据配置的求解器类型进行规划，两种求解器共用前哨站开火门禁。
+  Plan plan;
   if (solver_type_ == SolverType::MPC) {
-    return solve_with_mpc(traj, yaw0);
+    plan = solve_with_mpc(traj, yaw0);
   } else {
-    return solve_with_quintic(traj, yaw0);
+    plan = solve_with_quintic(traj, yaw0);
   }
+  plan.fire = plan.fire && outpost_fire_eligible;
+  return plan;
 }
 
 Plan Planner::plan(std::optional<Target> target, double bullet_speed)
@@ -191,14 +248,24 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   pitch_solver_->settings->max_iter = 10;
 }
 
-Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_speed)
+Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_speed, int outpost_id)
 {
   // 选择距离最近的装甲板（在xy平面上的距离）
   Eigen::Vector3d xyz;
   double yaw;
   auto min_dist = 1e10;
 
-  for (auto & xyza : target.armor_xyza_list()) {
+  auto candidates = usable_armors(target);
+  if (target.name == ArmorName::outpost && outpost_id >= 0) {
+    const auto armors = target.armor_xyza_list();
+    if (
+      outpost_id >= static_cast<int>(armors.size()) || !target.armor_height_known(outpost_id))
+      throw std::runtime_error("Unknown outpost height");
+    // 全时域固定同一物理板号；不能按每个采样点的朝向切板，否则速度差分会跳变。
+    candidates = {armors[outpost_id]};
+  }
+  if (candidates.empty()) throw std::runtime_error("No usable armor plate");
+  for (const auto & xyza : candidates) {
     auto dist = xyza.head<2>().norm();  // xy平面距离
     if (dist < min_dist) {
       min_dist = dist;
@@ -223,18 +290,18 @@ Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_sp
   return {tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_};
 }
 
-Trajectory Planner::get_trajectory(Target & target, double yaw0, double bullet_speed)
+Trajectory Planner::get_trajectory(Target & target, double yaw0, double bullet_speed, int outpost_id)
 {
   Trajectory traj;
 
   // 预测到过去时刻（HALF_HORIZON+1个时间步之前），用于计算初始速度
   // 这样第一个时间步的索引0对应-HALF_HORIZON*DT时刻
   target.predict(-DT * (HALF_HORIZON + 1));
-  auto yaw_pitch_last = aim(target, bullet_speed);
+  auto yaw_pitch_last = aim(target, bullet_speed, outpost_id);
 
   // 预测到-HALF_HORIZON*DT时刻（轨迹的起始点）
   target.predict(DT);  // 现在target处于-HALF_HORIZON*DT时刻
-  auto yaw_pitch = aim(target, bullet_speed);
+  auto yaw_pitch = aim(target, bullet_speed, outpost_id);
 
   // 生成HORIZON个时间步的参考轨迹
   // 轨迹从-HALF_HORIZON*DT开始，到+HALF_HORIZON*DT结束
@@ -242,7 +309,7 @@ Trajectory Planner::get_trajectory(Target & target, double yaw0, double bullet_s
   for (int i = 0; i < HORIZON; i++) {
     // 预测到下一个时间步
     target.predict(DT);
-    auto yaw_pitch_next = aim(target, bullet_speed);
+    auto yaw_pitch_next = aim(target, bullet_speed, outpost_id);
 
     // 使用中心差分法计算角速度
     // 速度 = (下一个时刻 - 上一个时刻) / (2 * DT)

@@ -8,6 +8,7 @@
 #define AUTO_AIM__TARGET_HPP
 
 #include <Eigen/Dense>
+#include <array>
 #include <chrono>
 #include <limits>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "tasks/auto_aim/armor/armor.hpp"
+#include "outpost_height.hpp"
 #include "tools/extended_kalman_filter/extended_kalman_filter.hpp"
 
 namespace auto_aim
@@ -28,11 +30,20 @@ namespace auto_aim
 class Target
 {
 public:
-  ArmorName name;           /**< @brief 装甲板名称 */
-  ArmorType armor_type;     /**< @brief 装甲板类型 */
-  ArmorPriority priority;   /**< @brief 装甲板优先级 */
-  bool jumped;              /**< @brief 是否发生跳跃 */
-  int last_id;              /**< @brief 最后更新的装甲板ID，仅用于调试 */
+  static constexpr int OUTPOST_ARMOR_NUM = 3;
+  static constexpr int OUTPOST_HEIGHT_CONFIRM_FRAMES = 5;
+  static constexpr int OUTPOST_REMAP_CONFIRM_FRAMES = 7;
+  static constexpr double OUTPOST_HEIGHT_RESIDUAL_TOLERANCE = 0.025;
+  static constexpr double OUTPOST_PENDING_CONSISTENCY_TOLERANCE = 0.018;
+  static constexpr double OUTPOST_MAX_HEIGHT_OFFSET = 0.65;
+  static constexpr std::chrono::milliseconds OUTPOST_OBSERVATION_MAX_AGE{120};
+  static constexpr std::chrono::milliseconds OUTPOST_HEIGHT_OBSERVATION_MAX_GAP{120};
+
+  ArmorName name = ArmorName::not_armor;  /**< @brief 装甲板名称 */
+  ArmorType armor_type = ArmorType::small;  /**< @brief 装甲板类型 */
+  ArmorPriority priority = ArmorPriority::fifth;  /**< @brief 装甲板优先级 */
+  bool jumped = false;      /**< @brief 是否发生跳跃 */
+  int last_id = 0;          /**< @brief 最后更新的装甲板ID，仅用于调试 */
 
   /**
    * @brief 默认构造函数
@@ -114,6 +125,11 @@ public:
    */
   bool convergened();
 
+  bool outpost_armor_usable(int id, bool require_facing = true) const;
+  int outpost_aim_id(bool require_facing = true) const;
+  bool armor_height_known(int id) const;
+  bool outpost_observation_fresh(std::chrono::steady_clock::time_point now) const;
+
   bool isinit = false;      /**< @brief 是否已初始化 */
 
   /**
@@ -123,15 +139,26 @@ public:
   bool checkinit();
 
 private:
-  int armor_num_;           /**< @brief 装甲板数量 */
-  int switch_count_;        /**< @brief 切换计数 */
-  int update_count_;        /**< @brief 更新计数 */
+  int armor_num_ = 0;       /**< @brief 装甲板数量 */
+  int switch_count_ = 0;    /**< @brief 切换计数 */
+  int update_count_ = 0;    /**< @brief 更新计数 */
 
-  bool is_switch_;          /**< @brief 是否切换状态 */
-  bool is_converged_;       /**< @brief 是否收敛 */
+  bool is_switch_ = false;  /**< @brief 是否切换状态 */
+  bool is_converged_ = false;  /**< @brief 是否收敛 */
+  bool is_outpost_ = false;
+
+  std::chrono::steady_clock::time_point outpost_observed_t_{};
+  bool has_outpost_observation_ = false;
+  OutpostHeight outpost_height_{
+    OUTPOST_HEIGHT_CONFIRM_FRAMES, OUTPOST_REMAP_CONFIRM_FRAMES,
+    OUTPOST_HEIGHT_RESIDUAL_TOLERANCE, OUTPOST_PENDING_CONSISTENCY_TOLERANCE,
+    OUTPOST_HEIGHT_OBSERVATION_MAX_GAP};
+  double outpost_initial_z_ = 0.0;
+  std::array<std::chrono::steady_clock::time_point, OUTPOST_ARMOR_NUM> outpost_planar_t_{};
+  std::array<bool, OUTPOST_ARMOR_NUM> outpost_has_planar_{};
 
   tools::ExtendedKalmanFilter ekf_;     /**< @brief 扩展卡尔曼滤波器 */
-  std::chrono::steady_clock::time_point t_;  /**< @brief 最后更新时间戳 */
+  std::chrono::steady_clock::time_point t_{};  /**< @brief 最后更新时间戳 */
 
   bool fixed_geometry_enabled_{false};
   double fixed_low_armor_distance_{0.0};
@@ -153,6 +180,9 @@ private:
    * @param id 装甲板ID
    */
   void update_ypda(const Armor & armor, int id);
+
+  void update_outpost_planar(const Armor & armor, int id);
+  void sync_outpost_height();
 
   /**
    * @brief 计算装甲板在世界坐标系下的XYZ坐标

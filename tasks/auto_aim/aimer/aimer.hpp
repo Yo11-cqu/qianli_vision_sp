@@ -5,6 +5,7 @@
 #include <chrono>
 #include <list>
 #include <limits>
+#include <optional>
 
 #include "io/cboard/cboard.hpp"
 #include "io/cboard/command.hpp"
