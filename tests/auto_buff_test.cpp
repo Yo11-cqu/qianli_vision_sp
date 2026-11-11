@@ -22,11 +22,11 @@
 #include "tasks/auto_buff/buff_solver.hpp"
 #include "tasks/auto_buff/buff_target.hpp"
 #include "tasks/auto_buff/buff_type.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
-#include "tools/plotter/plotter.hpp"
+#include "tools/exiter.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
+#include "tools/plotter.hpp"
 
 const std::string keys =
   "{help h usage ? |                        | 输出命令行参数说明 }"

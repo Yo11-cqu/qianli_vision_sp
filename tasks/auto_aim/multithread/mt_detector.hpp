@@ -5,12 +5,12 @@
 #include <opencv2/opencv.hpp>
 #include <tuple>
 
-#include "tasks/auto_aim/armor/armor.hpp"
-#include "tasks/auto_aim/yolos/yolo.hpp"
+#include "tasks/auto_aim/armor.hpp"
+#include "tasks/auto_aim/yolo.hpp"
 #include "tasks/auto_aim/yolos/yolov5.hpp"
-#include "tasks/backend/backend.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/thread_safe_queue/thread_safe_queue.hpp"
+#include "backend/backend.hpp"
+#include "tools/logger.hpp"
+#include "tools/thread_safe_queue.hpp"
 
 namespace auto_aim
 {

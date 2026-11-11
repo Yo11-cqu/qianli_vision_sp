@@ -6,8 +6,8 @@
 #include <optional>
 #include <vector>
 
-#include "tasks/auto_aim/target/target.hpp"
-#include "tasks/auto_aim/planner/quintic_polynomial/quintic_polynomial.hpp"
+#include "tasks/auto_aim/target.hpp"
+#include "tasks/auto_aim/planner/quintic_polynomial.hpp"
 #include "tinympc/tiny_api.hpp"
 
 namespace auto_aim

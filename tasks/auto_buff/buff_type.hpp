@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "tools/math_tools/math_tools.hpp"
+#include "tools/math_tools.hpp"
 namespace auto_buff
 {
 const int INF = 1000000;

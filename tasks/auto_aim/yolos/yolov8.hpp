@@ -6,11 +6,11 @@
 #include <string>
 #include <vector>
 
-#include "tasks/auto_aim/armor/armor.hpp"
-#include "tasks/auto_aim/classifier/classifier.hpp"
-#include "tasks/auto_aim/detector/detector.hpp"
-#include "tasks/auto_aim/yolos/yolo.hpp"
-#include "tasks/backend/backend.hpp"
+#include "tasks/auto_aim/armor.hpp"
+#include "tasks/auto_aim/classifier.hpp"
+#include "tasks/auto_aim/detector.hpp"
+#include "tasks/auto_aim/yolo.hpp"
+#include "backend/backend.hpp"
 
 namespace auto_aim
 {

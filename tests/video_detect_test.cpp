@@ -8,10 +8,10 @@
 #include <chrono>
 #include <opencv2/opencv.hpp>
 
-#include "tasks/auto_aim/yolos/yolo.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
+#include "tasks/auto_aim/yolo.hpp"
+#include "tools/exiter.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
 
 const std::string keys =
   "{help h usage ? |                          | 输出命令行参数说明}"

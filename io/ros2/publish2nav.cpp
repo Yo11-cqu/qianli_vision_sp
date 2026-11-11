@@ -5,7 +5,7 @@
 #include <memory>
 #include <thread>
 
-#include "tools/logger/logger.hpp"
+#include "tools/logger.hpp"
 
 namespace io
 {

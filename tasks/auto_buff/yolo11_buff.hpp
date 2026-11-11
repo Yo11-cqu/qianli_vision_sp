@@ -5,8 +5,8 @@
 #include <filesystem>
 #include <opencv2/opencv.hpp>
 
-#include "tasks/backend/backend.hpp"
-#include "tools/logger/logger.hpp"
+#include "backend/backend.hpp"
+#include "tools/logger.hpp"
 
 namespace auto_buff
 {

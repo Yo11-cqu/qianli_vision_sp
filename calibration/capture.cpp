@@ -7,13 +7,13 @@
 #include <memory>
 #include <opencv2/opencv.hpp>
 
-#include "io/camera/camera.hpp"
-#include "io/cboard/cboard.hpp"
+#include "io/camera.hpp"
+#include "io/cboard.hpp"
 #include "io/dm_imu/dm_imu.hpp"
 #include "io/gimbal/gimbal.hpp"
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
 
 const std::string keys =
   "{help h usage ?  |                          | 输出命令行参数说明}"

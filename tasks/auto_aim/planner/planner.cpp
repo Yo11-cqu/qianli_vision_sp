@@ -6,9 +6,9 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "tools/math_tools/math_tools.hpp"
-#include "tools/trajectory/trajectory.hpp"
-#include "tools/yaml/yaml.hpp"
+#include "tools/math_tools.hpp"
+#include "tools/trajectory.hpp"
+#include "tools/yaml.hpp"
 
 using namespace std::chrono_literals;
 

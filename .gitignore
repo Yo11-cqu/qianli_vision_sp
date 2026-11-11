@@ -45,3 +45,4 @@ docs/
 
 # TensorRT模型
 *.engine
+*.clc

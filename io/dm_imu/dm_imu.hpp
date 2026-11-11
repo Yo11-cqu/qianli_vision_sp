@@ -12,7 +12,7 @@
 #include <iostream>
 #include <thread>
 
-#include "tools/thread_safe_queue/thread_safe_queue.hpp"
+#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "tools/logger/logger.hpp"
+#include "tools/logger.hpp"
 namespace auto_buff
 {
 FanBlade::FanBlade(

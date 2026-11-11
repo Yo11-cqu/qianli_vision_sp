@@ -17,10 +17,10 @@
 #include <thread>
 
 #include "io/gimbal/gimbal.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
-#include "tools/plotter/plotter.hpp"
+#include "tools/exiter.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
+#include "tools/plotter.hpp"
 
 using namespace std::chrono_literals;
 

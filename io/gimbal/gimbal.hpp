@@ -10,7 +10,7 @@
 #include <tuple>
 
 #include "serial/serial.h"
-#include "tools/thread_safe_queue/thread_safe_queue.hpp"
+#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {

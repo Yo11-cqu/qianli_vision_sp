@@ -4,8 +4,8 @@
 
 #include <filesystem>
 
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/logger/logger.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/logger.hpp"
 
 namespace auto_aim
 {

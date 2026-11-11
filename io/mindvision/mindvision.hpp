@@ -6,8 +6,8 @@
 #include <thread>
 
 #include "CameraApi.h"
-#include "io/camera/camera.hpp"
-#include "tools/thread_safe_queue/thread_safe_queue.hpp"
+#include "io/camera.hpp"
+#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {

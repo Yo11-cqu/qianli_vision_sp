@@ -15,18 +15,18 @@
 #include <opencv2/opencv.hpp>
 #include <thread>
 
-#include "io/camera/camera.hpp"
+#include "io/camera.hpp"
 #include "io/gimbal/gimbal.hpp"
-#include "tasks/auto_aim/aimer/aimer.hpp"
+#include "tasks/auto_aim/aimer.hpp"
 #include "tasks/auto_aim/multithread/mt_detector.hpp"
-#include "tasks/auto_aim/shooter/shooter.hpp"
-#include "tasks/auto_aim/solver/solver.hpp"
-#include "tasks/auto_aim/tracker/tracker.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
-#include "tools/plotter/plotter.hpp"
+#include "tasks/auto_aim/shooter.hpp"
+#include "tasks/auto_aim/solver.hpp"
+#include "tasks/auto_aim/tracker.hpp"
+#include "tools/exiter.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
+#include "tools/plotter.hpp"
 
 // 命令行参数定义
 const std::string keys =

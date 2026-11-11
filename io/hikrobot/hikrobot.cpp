@@ -2,7 +2,7 @@
 
 #include <libusb-1.0/libusb.h>
 
-#include "tools/logger/logger.hpp"
+#include "tools/logger.hpp"
 
 using namespace std::chrono_literals;
 

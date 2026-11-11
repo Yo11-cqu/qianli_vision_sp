@@ -2,8 +2,8 @@
 
 #include <stdexcept>
 
-#include "tools/logger/logger.hpp"
-#include "tools/yaml/yaml.hpp"
+#include "tools/logger.hpp"
+#include "tools/yaml.hpp"
 
 using namespace std::chrono_literals;
 

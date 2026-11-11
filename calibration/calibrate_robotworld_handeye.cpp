@@ -6,8 +6,8 @@
 #include <opencv2/core/eigen.hpp>
 #include <opencv2/opencv.hpp>
 
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/math_tools/math_tools.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/math_tools.hpp"
 
 const std::string keys =
   "{help h usage ? |                          | 输出命令行参数说明}"

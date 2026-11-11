@@ -22,8 +22,8 @@
 #include <vector>
 
 #include "io/gimbal/gimbal.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/math_tools/math_tools.hpp"
+#include "tools/exiter.hpp"
+#include "tools/math_tools.hpp"
 
 // 生成所有 24 种合法的旋转矩阵（行列式为 +1 的正交矩阵，元素只有 0, ±1）
 // 这些矩阵对应坐标轴的所有可能排列和方向组合

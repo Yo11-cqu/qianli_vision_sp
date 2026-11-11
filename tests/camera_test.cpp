@@ -8,13 +8,13 @@
  * - 可选显示视频流窗口
  */
 
-#include "io/camera/camera.hpp"
+#include "io/camera.hpp"
 
 #include <opencv2/opencv.hpp>
 
-#include "tools/exiter/exiter.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
+#include "tools/exiter.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
 
 // 定义命令行参数解析规则
 // - help/h/usage/? : 显示帮助信息

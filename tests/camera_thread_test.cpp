@@ -19,19 +19,19 @@
 #include <opencv2/opencv.hpp>
 #include <thread>
 
-#include "io/camera/camera.hpp"
-#include "io/cboard/cboard.hpp"
-#include "tasks/auto_aim/aimer/aimer.hpp"
-#include "tasks/auto_aim/solver/solver.hpp"
-#include "tasks/auto_aim/tracker/tracker.hpp"
-#include "tasks/auto_aim/yolos/yolo.hpp"
-#include "tools/exiter/exiter.hpp"
-#include "tools/img_tools/img_tools.hpp"
-#include "tools/logger/logger.hpp"
-#include "tools/math_tools/math_tools.hpp"
-#include "tools/plotter/plotter.hpp"
-#include "tools/recorder/recorder.hpp"
-#include "tools/thread_pool/thread_pool.hpp"
+#include "io/camera.hpp"
+#include "io/cboard.hpp"
+#include "tasks/auto_aim/aimer.hpp"
+#include "tasks/auto_aim/solver.hpp"
+#include "tasks/auto_aim/tracker.hpp"
+#include "tasks/auto_aim/yolo.hpp"
+#include "tools/exiter.hpp"
+#include "tools/img_tools.hpp"
+#include "tools/logger.hpp"
+#include "tools/math_tools.hpp"
+#include "tools/plotter.hpp"
+#include "tools/recorder.hpp"
+#include "tools/thread_pool.hpp"
 
 const std::string keys =
   "{help h usage ? |                        | 输出命令行参数说明}"

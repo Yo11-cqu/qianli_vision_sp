@@ -7,12 +7,12 @@
 #include <unordered_map>
 
 #include "detection.hpp"
-#include "io/camera/camera.hpp"
-#include "io/cboard/command.hpp"
+#include "io/camera.hpp"
+#include "io/command.hpp"
 #include "io/usbcamera/usbcamera.hpp"
-#include "tasks/auto_aim/armor/armor.hpp"
-#include "tasks/auto_aim/target/target.hpp"
-#include "tasks/auto_aim/yolos/yolo.hpp"
+#include "tasks/auto_aim/armor.hpp"
+#include "tasks/auto_aim/target.hpp"
+#include "tasks/auto_aim/yolo.hpp"
 
 namespace omniperception
 {
