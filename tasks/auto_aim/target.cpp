@@ -54,6 +54,13 @@ Target::Target(
   // h: z2 - z1
   Eigen::VectorXd x0{{center_x, 0, center_y, 0, center_z, 0, ypr[0], 0, r, 0, 0}};  // 初始化预测量
 
+  if (is_outpost_) {
+    // 前哨站转速不是自由量：只有 ±0.8π 和静止（0）三种情况，方向不能靠阵营/颜色判断。
+    // 这里 w 先置 0（P0 用 (0.8π)^2 表示"幅值已知、符号未知"），
+    // 收到若干帧观测后由 try_decide_outpost_direction() 定符号。
+    x0[7] = 0.0;
+  }
+
   // 将 r / dr / dh 的初始协方差锁死为极小值，结合 Q 中这三维过程噪声为 0，
   // 使得 EKF 几乎不会更新这三个状态量（等效于定死）
   if (!is_outpost_ && P0_dig.size() == 11) {
@@ -207,6 +214,74 @@ void Target::predict(double dt)
   apply_fixed_geometry();
 }
 
+void Target::try_decide_outpost_direction(
+  int id, double yaw, std::chrono::steady_clock::time_point t)
+{
+  if (!is_outpost_ || outpost_dir_decided_) return;
+
+  if (outpost_dir_n_ == 0) {
+    outpost_dir_id0_ = id;
+    outpost_dir_yaw0_ = yaw;
+    outpost_dir_t0_ = t;
+    for (auto & v : outpost_dir_sse_) v = 0.0;
+    for (auto & v : outpost_dir_sum_) v = 0.0;
+    outpost_dir_n_ = 1;
+    return;
+  }
+
+  const double dt = std::chrono::duration<double>(t - outpost_dir_t0_).count();
+  if (dt <= 0.0 || dt > 0.5) {
+    outpost_dir_n_ = 0;
+    return;
+  }
+
+  const double d_id =
+    static_cast<double>(id - outpost_dir_id0_) * 2.0 * CV_PI / OUTPOST_ARMOR_NUM;
+  // 0: +0.8π，1: -0.8π，2: 静止（w = 0）
+  constexpr double spin_hyp[3] = {1.0, -1.0, 0.0};
+  for (int k = 0; k < 3; k++) {
+    const double pred = outpost_dir_yaw0_ + spin_hyp[k] * OUTPOST_SPIN_SPEED * dt + d_id;
+    const double r = tools::limit_rad(yaw - pred);
+    outpost_dir_sse_[k] += r * r;
+    outpost_dir_sum_[k] += r;
+  }
+  outpost_dir_n_++;
+  if (outpost_dir_n_ < OUTPOST_DIR_MIN_SAMPLES || dt < OUTPOST_DIR_MIN_SPAN) return;
+
+  const double n = static_cast<double>(outpost_dir_n_);
+  double centred[3];
+  for (int k = 0; k < 3; k++)
+    centred[k] = outpost_dir_sse_[k] - outpost_dir_sum_[k] * outpost_dir_sum_[k] / n;
+
+  int best = 0;
+  for (int k = 1; k < 3; k++)
+    if (centred[k] < centred[best]) best = k;
+  int second = (best == 0) ? 1 : 0;
+  for (int k = 0; k < 3; k++) {
+    if (k == best) continue;
+    if (centred[k] < centred[second]) second = k;
+  }
+
+  const double threshold = 3.0 * n * OUTPOST_YAW_NOISE * OUTPOST_YAW_NOISE;
+  if (centred[second] - centred[best] < threshold) return;
+
+  const double yaw_span = tools::limit_rad(yaw - d_id - outpost_dir_yaw0_);
+  const double w_implied = yaw_span / dt;
+
+  double w = 0.0;
+  if (best != 2) {
+    if (std::abs(w_implied) < 0.5 * OUTPOST_SPIN_SPEED) return;
+    w = spin_hyp[best] * OUTPOST_SPIN_SPEED;
+  }
+
+  ekf_.x[7] = w;
+  ekf_.P.row(7).setZero();
+  ekf_.P.col(7).setZero();
+  ekf_.P(7, 7) = 0.09;  // σ = 0.3 rad/s
+  outpost_dir_decided_ = true;
+  tools::logger()->info("[Target] outpost spin direction decided: {:.3f} rad/s", w);
+}
+
 void Target::update(const Armor & armor)
 {
   if (
@@ -273,6 +348,7 @@ void Target::update(const Armor & armor)
       return;
     if (std::hypot(armor.xyz_in_world[0], armor.xyz_in_world[1]) < 0.1) return;
     outpost_height_.observe(id, armor.xyz_in_world[2], t_, armor.confidence);
+    try_decide_outpost_direction(id, armor.ypr_in_world[0], t_);
 
     if (outpost_has_planar_[id] && t_ <= outpost_planar_t_[id]) return;
     outpost_has_planar_[id] = true;
