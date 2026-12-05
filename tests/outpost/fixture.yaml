@@ -1,0 +1,17 @@
+yaw_offset: 0
+pitch_offset: 0
+comming_angle: 90
+leaving_angle: 0
+decision_speed: 2
+high_speed_delay_time: 0.03
+low_speed_delay_time: 0.015
+default_bullet_speed: 22
+# Explicit test coefficient; this is not a measured deployment calibration.
+outpost_drag_coefficient: 0.01903
+fire_thresh: 0.2
+max_yaw_acc: 100
+max_pitch_acc: 100
+Q_yaw: [9000000, 0]
+Q_pitch: [9000000, 0]
+R_yaw: [1]
+R_pitch: [1]

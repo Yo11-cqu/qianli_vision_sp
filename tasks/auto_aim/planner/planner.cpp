@@ -6,6 +6,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "tasks/auto_aim/outpost_intercept.hpp"
 #include "tools/math_tools.hpp"
 #include "tools/trajectory.hpp"
 #include "tools/yaml.hpp"
@@ -44,6 +45,10 @@ Planner::Planner(const std::string & config_path)
   high_speed_delay_time_ = tools::read<double>(yaml, "high_speed_delay_time");
   // 低速目标延迟时间
   low_speed_delay_time_ = tools::read<double>(yaml, "low_speed_delay_time");
+  if (yaml["outpost_drag_coefficient"])
+    outpost_drag_coefficient_ = yaml["outpost_drag_coefficient"].as<double>();
+  if (!std::isfinite(outpost_drag_coefficient_) || outpost_drag_coefficient_ < 0.0)
+    throw std::invalid_argument("outpost_drag_coefficient must be finite and non-negative");
 
   // 读取求解器类型（默认使用MPC）
   std::string solver_type_str = yaml["solver_type"] ? yaml["solver_type"].as<std::string>() : "mpc";
@@ -81,7 +86,8 @@ Plan Planner::plan(Target target, double bullet_speed)
 {
   if (
     target.name == ArmorName::outpost &&
-    !target.outpost_observation_fresh(std::chrono::steady_clock::now()))
+    (!target.outpost_mode_decided() ||
+     !target.outpost_observation_fresh(std::chrono::steady_clock::now())))
     return {false};
 
   const auto armors = usable_armors(target, false);
@@ -92,49 +98,32 @@ Plan Planner::plan(Target target, double bullet_speed)
     bullet_speed = 22;
   }
 
-  // 步骤1：预测目标位置（考虑子弹飞行时间）
-  // 选择距离最近的装甲板（在xy平面上的距离）
-  Eigen::Vector3d xyz;
-  auto min_dist = 1e10;
-  for (const auto & xyza : armors) {
-    auto dist = xyza.head<2>().norm();  // xy平面距离
-    if (dist < min_dist) {
-      min_dist = dist;
-      xyz = xyza.head<3>();  // 保存最近装甲板的xyz坐标
-    }
-  }
-  // 计算弹道轨迹，获取子弹飞行时间
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
-  if (bullet_traj.unsolvable || !std::isfinite(bullet_traj.fly_time)) return {false};
-
-  // 预测目标到子弹到达时刻的位置
+  // Each outpost plate gets its own fixed point solve with one shared drag model.
   int outpost_id = -1;
   bool outpost_fire_eligible = true;
   if (target.name == ArmorName::outpost) {
-    const auto launch_target = target;
-    double flight = bullet_traj.fly_time;
-    bool converged = false;
-    for (int iteration = 0; iteration < 10; ++iteration) {
-      target = launch_target;
-      target.predict(flight);
-      outpost_id = target.outpost_aim_id();
-      if (outpost_id < 0) return {false};
-      const auto point = target.armor_xyza_list()[outpost_id];
-      const tools::Trajectory refined(bullet_speed, point.head<2>().norm(), point[2]);
-      if (refined.unsolvable || !std::isfinite(refined.fly_time)) return {false};
-      if (std::abs(refined.fly_time - flight) < 0.001) {
-        converged = true;
-        break;
-      }
-      flight = refined.fly_time;
-    }
-    if (!converged) return {false};
+    const auto intercept = solve_outpost_intercept(target, bullet_speed, outpost_drag_coefficient_);
+    if (!intercept) return {false};
+    target = intercept->target;
+    outpost_id = intercept->id;
 
-    // 检查同一块板在开火偏移 2 * DT 后仍可射击。
+    // Keep the existing fire-offset gate on the same physical plate.
     auto fire_target = target;
     fire_target.predict(2 * DT);
     outpost_fire_eligible = fire_target.outpost_armor_usable(outpost_id);
   } else {
+    // Preserve the existing nearest-plate prediction for ordinary targets.
+    Eigen::Vector3d xyz;
+    auto min_dist = 1e10;
+    for (const auto & xyza : armors) {
+      auto dist = xyza.head<2>().norm();
+      if (dist < min_dist) {
+        min_dist = dist;
+        xyz = xyza.head<3>();
+      }
+    }
+    const tools::Trajectory bullet_traj(bullet_speed, min_dist, xyz.z());
+    if (bullet_traj.unsolvable || !std::isfinite(bullet_traj.fly_time)) return {false};
     target.predict(bullet_traj.fly_time);
   }
 
@@ -280,7 +269,8 @@ Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_sp
   auto azim = std::atan2(xyz.y(), xyz.x());
   // 计算弹道轨迹（考虑重力和子弹速度）
   // 参数：子弹速度、水平距离、高度差
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+  const double drag = target.name == ArmorName::outpost ? outpost_drag_coefficient_ : 0.0;
+  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z(), drag);
   // 如果弹道无解（如目标太高），抛出异常
   if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 

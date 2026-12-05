@@ -46,3 +46,8 @@ docs/
 # TensorRT模型
 *.engine
 *.clc
+
+# local validation artifacts (2026-12)
+_outpost_migration_20261204/
+outpost_comparison_rps_20261204/
+outpost_validation_v10/

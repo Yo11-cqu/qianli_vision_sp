@@ -24,7 +24,7 @@ inline double z_cost(double dz, double height_scale_m)
 Target::Target(
   const Armor & armor, std::chrono::steady_clock::time_point t, double radius, int armor_num,
   Eigen::VectorXd P0_dig, double fixed_low_armor_distance, double fixed_high_armor_distance,
-  double fixed_height_diff)
+  double fixed_height_diff, double outpost_spin_speed)
 : name(armor.name),
   armor_type(armor.type),
   jumped(false),
@@ -35,6 +35,7 @@ Target::Target(
   is_switch_(false),
   is_converged_(false),
   is_outpost_(armor.name == ArmorName::outpost),
+  outpost_motion_(outpost_spin_speed, OUTPOST_DIR_MIN_SAMPLES, OUTPOST_DIR_MIN_SPAN),
   t_(t)
 {
   auto r = radius;
@@ -55,10 +56,13 @@ Target::Target(
   Eigen::VectorXd x0{{center_x, 0, center_y, 0, center_z, 0, ypr[0], 0, r, 0, 0}};  // 初始化预测量
 
   if (is_outpost_) {
-    // 前哨站转速不是自由量：只有 ±0.8π 和静止（0）三种情况，方向不能靠阵营/颜色判断。
-    // 这里 w 先置 0（P0 用 (0.8π)^2 表示"幅值已知、符号未知"），
-    // 收到若干帧观测后由 try_decide_outpost_direction() 定符号。
+    // w is a discrete-mode output, not an estimated continuous velocity.
+    // Keep the 11-state API. Independent positive numerical variances in unused
+    // slots keep the shared EKF full-P inverse diagnostic valid. P(7,7) is NOT
+    // physical speed uncertainty and never propagates into phase.
     x0[7] = 0.0;
+    P0_dig = P0_dig.cwiseMax(1e-6);
+    P0_dig[7] = 1e-6;
   }
 
   // 将 r / dr / dh 的初始协方差锁死为极小值，结合 Q 中这三维过程噪声为 0，
@@ -87,6 +91,9 @@ Target::Target(
     has_outpost_observation_ = true;
     outpost_initial_z_ = xyz[2];
     outpost_height_.observe(0, xyz[2], t, armor.confidence);
+    outpost_motion_.observe(ypr[0], t);
+    outpost_has_planar_[0] = true;
+    outpost_planar_t_[0] = t;
   }
 }
 
@@ -139,6 +146,11 @@ void Target::apply_fixed_geometry()
 
 void Target::predict(std::chrono::steady_clock::time_point t)
 {
+  // Do not rewind the filter for an out-of-order camera frame.
+  if (is_outpost_) {
+    outpost_reject_update_ = t < t_;
+    if (outpost_reject_update_) return;
+  }
   if (is_outpost_) outpost_height_.advance(t);
   auto dt = tools::delta_time(t, t_);
   predict(dt);
@@ -169,7 +181,7 @@ void Target::predict(double dt)
   double v1, v2;
   if (name == ArmorName::outpost) {
     v1 = 4;  // 前哨站加速度方差
-    v2 = 4;  // 前哨站角加速度方差
+    v2 = 0;  // Fixed modes have no angular acceleration process noise.
   } else {
     v1 = 100;  // 加速度方差
     v2 = 400;  // 角加速度方差
@@ -195,6 +207,9 @@ void Target::predict(double dt)
   // clang-format on
 
   if (is_outpost_) {
+    F(6, 7) = 0.0;
+    // Phase remains uncertain and observable even with an exactly fixed mode speed.
+    Q(6, 6) = 0.005 * 0.005 * std::abs(dt);
     F(4, 5) = 0.0;
     Q.block<2, 2>(4, 4).setZero();
     sync_outpost_height();
@@ -203,6 +218,10 @@ void Target::predict(double dt)
   // 防止夹角求和出现异常值
   auto f = [&](const Eigen::VectorXd & x) -> Eigen::VectorXd {
     Eigen::VectorXd x_prior = F * x;
+    if (is_outpost_) {
+      x_prior[6] += outpost_motion_.omega() * dt;
+      x_prior[7] = outpost_motion_.omega();
+    }
     // 预测阶段同样保持连续角；wrap 只应发生在对外输出/残差计算中。
     return x_prior;
   };
@@ -214,81 +233,51 @@ void Target::predict(double dt)
   apply_fixed_geometry();
 }
 
-void Target::try_decide_outpost_direction(
-  int id, double yaw, std::chrono::steady_clock::time_point t)
+void Target::update_outpost_motion(const Armor & armor)
 {
-  if (!is_outpost_ || outpost_dir_decided_) return;
+  const auto previous = outpost_motion_.mode();
+  outpost_motion_.observe(armor.ypr_in_world[0], t_);
+  if (previous == outpost_motion_.mode()) return;
 
-  if (outpost_dir_n_ == 0) {
-    outpost_dir_id0_ = id;
-    outpost_dir_yaw0_ = yaw;
-    outpost_dir_t0_ = t;
-    for (auto & v : outpost_dir_sse_) v = 0.0;
-    for (auto & v : outpost_dir_sum_) v = 0.0;
-    outpost_dir_n_ = 1;
-    return;
+  ekf_.x[7] = outpost_motion_.omega();
+  // Mode changes invalidate old phase confidence, not the center velocity.
+  ekf_.P(6, 6) += 0.1 * 0.1;
+  if (outpost_motion_.decided()) {
+    const double yaw = armor.ypr_in_world[0];
+    const double step = 2 * CV_PI / OUTPOST_ARMOR_NUM;
+    double correction = std::remainder(yaw - ekf_.x[6], step);
+    // A known height identifies the physical plate, preserving its height map even
+    // if an initially wrong mode has accumulated over half a plate spacing.
+    for (int id = 0; id < OUTPOST_ARMOR_NUM; ++id) {
+      if (outpost_height_.known(id) &&
+          std::abs(armor.xyz_in_world[2] - outpost_height_.prior_height(id)) <=
+            OUTPOST_HEIGHT_RESIDUAL_TOLERANCE) {
+        correction = tools::limit_rad(yaw - id * step - ekf_.x[6]);
+        break;
+      }
+    }
+    ekf_.x[6] += correction;
   }
-
-  const double dt = std::chrono::duration<double>(t - outpost_dir_t0_).count();
-  if (dt <= 0.0 || dt > 0.5) {
-    outpost_dir_n_ = 0;
-    return;
-  }
-
-  const double d_id =
-    static_cast<double>(id - outpost_dir_id0_) * 2.0 * CV_PI / OUTPOST_ARMOR_NUM;
-  // 0: +0.8π，1: -0.8π，2: 静止（w = 0）
-  constexpr double spin_hyp[3] = {1.0, -1.0, 0.0};
-  for (int k = 0; k < 3; k++) {
-    const double pred = outpost_dir_yaw0_ + spin_hyp[k] * OUTPOST_SPIN_SPEED * dt + d_id;
-    const double r = tools::limit_rad(yaw - pred);
-    outpost_dir_sse_[k] += r * r;
-    outpost_dir_sum_[k] += r;
-  }
-  outpost_dir_n_++;
-  if (outpost_dir_n_ < OUTPOST_DIR_MIN_SAMPLES || dt < OUTPOST_DIR_MIN_SPAN) return;
-
-  const double n = static_cast<double>(outpost_dir_n_);
-  double centred[3];
-  for (int k = 0; k < 3; k++)
-    centred[k] = outpost_dir_sse_[k] - outpost_dir_sum_[k] * outpost_dir_sum_[k] / n;
-
-  int best = 0;
-  for (int k = 1; k < 3; k++)
-    if (centred[k] < centred[best]) best = k;
-  int second = (best == 0) ? 1 : 0;
-  for (int k = 0; k < 3; k++) {
-    if (k == best) continue;
-    if (centred[k] < centred[second]) second = k;
-  }
-
-  const double threshold = 3.0 * n * OUTPOST_YAW_NOISE * OUTPOST_YAW_NOISE;
-  if (centred[second] - centred[best] < threshold) return;
-
-  const double yaw_span = tools::limit_rad(yaw - d_id - outpost_dir_yaw0_);
-  const double w_implied = yaw_span / dt;
-
-  double w = 0.0;
-  if (best != 2) {
-    if (std::abs(w_implied) < 0.5 * OUTPOST_SPIN_SPEED) return;
-    w = spin_hyp[best] * OUTPOST_SPIN_SPEED;
-  }
-
-  ekf_.x[7] = w;
-  ekf_.P.row(7).setZero();
-  ekf_.P.col(7).setZero();
-  ekf_.P(7, 7) = 0.09;  // σ = 0.3 rad/s
-  outpost_dir_decided_ = true;
-  tools::logger()->info("[Target] outpost spin direction decided: {:.3f} rad/s", w);
+  tools::logger()->info("[Target] outpost mode={}, omega={:.3f} rad/s",
+                        static_cast<int>(outpost_motion_.mode()), ekf_.x[7]);
 }
 
 void Target::update(const Armor & armor)
 {
+  if (is_outpost_ && outpost_reject_update_) return;
   if (
     is_outpost_ &&
     (!armor.xyz_in_world.allFinite() || !armor.ypr_in_world.allFinite() ||
      !armor.ypd_in_world.allFinite()))
     return;
+
+  if (is_outpost_) {
+    if (std::abs(armor.xyz_in_world[2] - outpost_initial_z_) > OUTPOST_MAX_HEIGHT_OFFSET ||
+        std::hypot(armor.xyz_in_world[0], armor.xyz_in_world[1]) < 0.1) return;
+    // Collect mode evidence before phase-dependent association gates, so an
+    // initially wrong mode cannot prevent its own correction.
+    update_outpost_motion(armor);
+  }
 
   // 装甲板匹配
   int id = 0;
@@ -344,11 +333,7 @@ void Target::update(const Armor & armor)
 
   if (is_outpost_) {
     if (min_angle_error > 0.9 || second_angle_error - min_angle_error < 0.15) return;
-    if (std::abs(armor.xyz_in_world[2] - outpost_initial_z_) > OUTPOST_MAX_HEIGHT_OFFSET)
-      return;
-    if (std::hypot(armor.xyz_in_world[0], armor.xyz_in_world[1]) < 0.1) return;
     outpost_height_.observe(id, armor.xyz_in_world[2], t_, armor.confidence);
-    try_decide_outpost_direction(id, armor.ypr_in_world[0], t_);
 
     if (outpost_has_planar_[id] && t_ <= outpost_planar_t_[id]) return;
     outpost_has_planar_[id] = true;
@@ -519,12 +504,12 @@ bool Target::armor_height_known(int id) const
 
 bool Target::outpost_armor_usable(int id, bool require_facing) const
 {
-  if (!is_outpost_ || !armor_height_known(id)) return false;
+  if (!outpost_mode_decided() || !armor_height_known(id)) return false;
   if (!require_facing) return true;
   const double angle = tools::limit_rad(
     ekf_.x[6] + id * 2 * CV_PI / OUTPOST_ARMOR_NUM - std::atan2(ekf_.x[2], ekf_.x[0]));
   if (std::abs(angle) > 70 / 57.3) return false;
-  if (std::abs(ekf_.x[7]) < 0.3) return true;
+  if (outpost_motion_.mode() == OutpostMotion::Mode::stationary) return true;
   return ekf_.x[7] > 0 ? angle < 60 / 57.3 : angle > -60 / 57.3;
 }
 

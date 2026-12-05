@@ -53,6 +53,7 @@ private:
   double decision_speed_;
   double center_aim_speed_thresh_;
   double default_bullet_speed_;
+  double outpost_drag_coefficient_ = 0.0;  // 1/m; configure from the actual projectile calibration.
 
   AimPoint choose_aim_point(Target target);
   AimPoint choose_center_aim_point(const Target & target, double bullet_speed);

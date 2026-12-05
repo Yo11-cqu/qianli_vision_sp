@@ -2,6 +2,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
+#include <stdexcept>
 #include <tuple>
 
 #include "tools/logger.hpp"
@@ -30,6 +32,11 @@ Tracker::Tracker(const std::string & config_path, Solver & solver)
   max_temp_lost_count_ = yaml["max_temp_lost_count"].as<int>();
   outpost_max_temp_lost_count_ = yaml["outpost_max_temp_lost_count"].as<int>();
   normal_temp_lost_count_ = max_temp_lost_count_;
+  // Historical default, not a newly measured calibration value.
+  outpost_spin_speed_ = yaml["outpost_spin_speed"].IsDefined()
+                         ? yaml["outpost_spin_speed"].as<double>() : Target::OUTPOST_SPIN_SPEED;
+  if (!std::isfinite(outpost_spin_speed_) || outpost_spin_speed_ <= 0)
+    throw std::invalid_argument("outpost_spin_speed must be finite and positive (rad/s)");
 
   fixed_low_armor_distance_ =
     yaml["fixed_low_armor_distance"].IsDefined() ? yaml["fixed_low_armor_distance"].as<double>()
@@ -326,7 +333,7 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
                            0.4, 9, 1e-4, 0, 0}};
     target_ = Target(
       armor, t, 0.2765, 3, P0_dig, fixed_low_armor_distance_, fixed_high_armor_distance_,
-      fixed_height_diff_);
+      fixed_height_diff_, outpost_spin_speed_);
   }
 
   else if (armor.name == ArmorName::base) {

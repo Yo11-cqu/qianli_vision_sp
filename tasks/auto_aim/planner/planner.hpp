@@ -100,6 +100,8 @@ private:
   double high_speed_delay_time_;  // 高速目标延迟时间（秒）
   double decision_speed_;         // 判断高速/低速的阈值速度（m/s）
 
+  double outpost_drag_coefficient_ = 0.0;  // 1/m; missing configuration preserves zero drag.
+
   SolverType solver_type_;        // 求解器类型（MPC或五次多项式）
 
   // MPC求解器相关

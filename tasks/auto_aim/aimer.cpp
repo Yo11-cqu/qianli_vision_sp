@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
+#include "outpost_intercept.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
 #include "tools/trajectory.hpp"
@@ -28,6 +30,10 @@ Aimer::Aimer(const std::string & config_path)
                                ? yaml["center_aim_speed_thresh"].as<double>()
                                : std::numeric_limits<double>::infinity();
   default_bullet_speed_ = yaml["default_bullet_speed"].as<double>();
+  if (yaml["outpost_drag_coefficient"].IsDefined())
+    outpost_drag_coefficient_ = yaml["outpost_drag_coefficient"].as<double>();
+  if (!std::isfinite(outpost_drag_coefficient_) || outpost_drag_coefficient_ < 0.0)
+    throw std::invalid_argument("outpost_drag_coefficient must be finite and non-negative");
   if (yaml["left_yaw_offset"].IsDefined() && yaml["right_yaw_offset"].IsDefined()) {
     left_yaw_offset_ = yaml["left_yaw_offset"].as<double>() / 57.3;    // degree to rad
     right_yaw_offset_ = yaml["right_yaw_offset"].as<double>() / 57.3;  // degree to rad
@@ -45,13 +51,15 @@ io::Command Aimer::aim(
 
   if (
     target.name == ArmorName::outpost &&
-    !target.outpost_observation_fresh(std::chrono::steady_clock::now()))
+    (!target.outpost_mode_decided() ||
+     !target.outpost_observation_fresh(to_now ? std::chrono::steady_clock::now() : timestamp)))
     return {false, false, 0, 0};
 
   double delay_time =
     std::abs(target.ekf_x()[7]) > decision_speed_ ? high_speed_delay_time_ : low_speed_delay_time_;
 
   if (bullet_speed < 9) bullet_speed = default_bullet_speed_;
+  if (!std::isfinite(bullet_speed) || bullet_speed <= 0.0) return {false, false, 0, 0};
 
   // 考虑detecor和tracker所消耗的时间，此外假设aimer的用时可忽略不计
   auto future = timestamp;
@@ -69,16 +77,21 @@ io::Command Aimer::aim(
     target.predict(future);
   }
 
+  if (target.name == ArmorName::outpost) {
+    const auto intercept = solve_outpost_intercept(target, bullet_speed, outpost_drag_coefficient_);
+    if (!intercept) return {false, false, 0, 0};
+    debug_aim_point.valid = true;
+    debug_aim_point.xyza = intercept->point;
+    debug_aim_point.locked_id = intercept->id;
+    debug_aim_point.fly_time = intercept->flight;
+    const double yaw = std::atan2(intercept->point[1], intercept->point[0]) + yaw_offset_;
+    return {true, false, yaw, intercept->pitch + pitch_offset_};
+  }
+
   const bool use_center_aim =
     target.name != ArmorName::outpost && std::isfinite(center_aim_speed_thresh_) &&
     std::abs(target.ekf_x()[7]) > center_aim_speed_thresh_;
   auto aim_point0 = use_center_aim ? choose_center_aim_point(target, bullet_speed) : choose_aim_point(target);
-  if (target.name == ArmorName::outpost) {
-    // 初值只要求高度已确认；朝向门禁在弹丸到达时刻检查。
-    const int seed = target.outpost_aim_id(false);
-    aim_point0 = seed >= 0 ? AimPoint{true, target.armor_xyza_list()[seed]} : AimPoint{};
-    if (seed >= 0) aim_point0.locked_id = seed;
-  }
   debug_aim_point = aim_point0;
   if (!aim_point0.valid) {
     // tools::logger()->debug("Invalid aim_point0.");
@@ -106,7 +119,6 @@ io::Command Aimer::aim(
   }
 
   // 迭代求解飞行时间 (最多10次，收敛条件：相邻两次fly_time差 <0.001)
-  bool converged = false;
   double prev_fly_time = trajectory0.fly_time;
   tools::Trajectory current_traj = trajectory0;
   std::vector<Target> iteration_target(10, target);  // 创建10个目标副本用于迭代预测
@@ -139,15 +151,9 @@ io::Command Aimer::aim(
 
     // 检查收敛条件
     if (std::abs(current_traj.fly_time - prev_fly_time) < 0.001) {
-      converged = true;
       break;
     }
     prev_fly_time = current_traj.fly_time;
-  }
-
-  if (target.name == ArmorName::outpost && !converged) {
-    debug_aim_point.valid = false;
-    return {false, false, 0, 0};
   }
 
   // 计算最终角度

@@ -46,6 +46,7 @@ private:
   double fixed_low_armor_distance_{0.0};
   double fixed_high_armor_distance_{0.0};
   double fixed_height_diff_{0.0};
+  double outpost_spin_speed_{Target::OUTPOST_SPIN_SPEED};
 
   void state_machine(bool found);
 

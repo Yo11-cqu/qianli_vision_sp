@@ -16,6 +16,7 @@
 
 #include "tasks/auto_aim/armor.hpp"
 #include "outpost_height.hpp"
+#include "outpost_motion.hpp"
 #include "tools/extended_kalman_filter.hpp"
 
 namespace auto_aim
@@ -28,10 +29,10 @@ class Target
 {
 public:
   static constexpr int OUTPOST_ARMOR_NUM = 3;
-  static constexpr double OUTPOST_SPIN_SPEED = 0.8 * CV_PI;
-  static constexpr int OUTPOST_DIR_MIN_SAMPLES = 6;
+  static constexpr double OUTPOST_SPIN_SPEED = OutpostMotion::DEFAULT_SPEED;
+  static constexpr int OUTPOST_DIR_MIN_SAMPLES = 3;
   static constexpr double OUTPOST_DIR_MIN_SPAN = 0.04;
-  static constexpr double OUTPOST_YAW_NOISE = 0.035;
+  static constexpr double OUTPOST_YAW_NOISE = OutpostMotion::YAW_NOISE;
   static constexpr int OUTPOST_HEIGHT_CONFIRM_FRAMES = 3;
   static constexpr int OUTPOST_REMAP_CONFIRM_FRAMES = 5;
   static constexpr double OUTPOST_HEIGHT_RESIDUAL_TOLERANCE = 0.025;
@@ -56,7 +57,8 @@ public:
   Target(
     const Armor & armor, std::chrono::steady_clock::time_point t, double radius, int armor_num,
     Eigen::VectorXd P0_dig, double fixed_low_armor_distance = 0.0,
-    double fixed_high_armor_distance = 0.0, double fixed_height_diff = 0.0);
+    double fixed_high_armor_distance = 0.0, double fixed_height_diff = 0.0,
+    double outpost_spin_speed = OUTPOST_SPIN_SPEED);
 
   /**
    * @brief 简化的构造函�?   * @param x X坐标
@@ -111,6 +113,8 @@ public:
   int outpost_aim_id(bool require_facing = true) const;
   bool armor_height_known(int id) const;
   bool outpost_observation_fresh(std::chrono::steady_clock::time_point now) const;
+  bool outpost_mode_decided() const { return is_outpost_ && outpost_motion_.decided(); }
+  OutpostMotion::Mode outpost_mode() const { return outpost_motion_.mode(); }
 
   bool isinit = false;      /**< @brief 是否已初始化 */
 
@@ -126,6 +130,7 @@ private:
   bool is_switch_ = false;  /**< @brief 是否切换状�?*/
   bool is_converged_ = false;  /**< @brief 是否收敛 */
   bool is_outpost_ = false;
+  bool outpost_reject_update_ = false;
 
   std::chrono::steady_clock::time_point outpost_observed_t_{};
   bool has_outpost_observation_ = false;
@@ -137,15 +142,8 @@ private:
   std::array<std::chrono::steady_clock::time_point, OUTPOST_ARMOR_NUM> outpost_planar_t_{};
   std::array<bool, OUTPOST_ARMOR_NUM> outpost_has_planar_{};
 
-  // 前哨站转向判定：对 ±0.8π、 0 三个假设分别预测装甲板 yaw，比较累积残差
-  bool outpost_dir_decided_ = false;
-  int outpost_dir_n_ = 0;
-  int outpost_dir_id0_ = 0;
-  double outpost_dir_yaw0_ = 0.0;
-  std::chrono::steady_clock::time_point outpost_dir_t0_{};
-  std::array<double, 3> outpost_dir_sse_{0.0, 0.0, 0.0};
-  std::array<double, 3> outpost_dir_sum_{0.0, 0.0, 0.0};
-  void try_decide_outpost_direction(int id, double yaw, std::chrono::steady_clock::time_point t);
+  OutpostMotion outpost_motion_;
+  void update_outpost_motion(const Armor & armor);
 
   tools::ExtendedKalmanFilter ekf_;     /**< @brief 扩展卡尔曼滤波器 */
   std::chrono::steady_clock::time_point t_{};  /**< @brief 最后更新时间戳 */
