@@ -16,8 +16,8 @@ pipeline:
       confidence_threshold: 0.7
       nms_threshold: 0.3
   inference:
-    type: tensorrt
-    model_path: assets/armor_v8n_fp16.onnx
+    type: openvino
+    model_path: assets/armor_v8n_fp16.xml
     mode: sync
     capacity: 16
     worker: 4
